@@ -1,0 +1,17 @@
+{$DOMAIN} {
+	{$TLS}
+	encode zstd gzip
+	header Strict-Transport-Security max-age=31536000
+
+	# The sign-in screen shares the address, so one DNS record is enough.
+	handle /dex/* {
+		reverse_proxy dex:5556
+	}
+	handle {
+		reverse_proxy punctual:8080 {
+			transport http {
+				keepalive 60s
+			}
+		}
+	}
+}

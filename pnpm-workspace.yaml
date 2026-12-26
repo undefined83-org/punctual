@@ -1,0 +1,3 @@
+# pnpm 11 reads only auth and registry settings from .npmrc; the rest lives here.
+engineStrict: true
+autoInstallPeers: true

@@ -1,0 +1,231 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "product_name": "Punctual",
+  "alert_missed_title": "{name} did not run",
+  "alert_missed_text": [
+    {
+      "declarations": ["input due", "input minutes", "local minutesPlural = minutes: plural"],
+      "selectors": ["minutesPlural"],
+      "match": {
+        "minutesPlural=one": "Expected {due}. No check-in within {minutes} minute.",
+        "minutesPlural=other": "Expected {due}. No check-in within {minutes} minutes."
+      }
+    }
+  ],
+  "alert_failed_title": "{name} failed",
+  "alert_failed_text": "It reported a failure on {at}.",
+  "alert_failed_code_text": "It ended with exit code {code} on {at}.",
+  "alert_recovered_title": "{name} is running again",
+  "alert_recovered_text": "It checked in on {at}.",
+  "alert_outage_title": "Punctual was away",
+  "alert_outage_text": [
+    {
+      "declarations": [
+        "input from",
+        "input to",
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "From {from} to {to} nothing was recorded. {count} job could not be checked.",
+        "countPlural=other": "From {from} to {to} nothing was recorded. {count} jobs could not be checked."
+      }
+    }
+  ],
+  "alert_test_title": "Test alert",
+  "alert_test_text": "Alerts from Punctual arrive here.",
+  "sign_in": "Sign in",
+  "sign_out": "Sign out",
+  "sign_in_lead": "Sign in to see whether your scheduled jobs ran.",
+  "sign_in_refused": "That account can’t open Punctual. Sign in with another one.",
+  "sign_in_failed": "Signing in didn’t finish. Try again.",
+  "load_failed": "Can’t reach the server",
+  "try_again": "Try again",
+  "stale": "Can’t reach the server. Last loaded: {when}.",
+  "not_found": "This page doesn’t exist",
+  "page_failed": "Something went wrong",
+  "to_all_jobs": "Go to all jobs",
+  "today_at": "Today {time}",
+  "yesterday_at": "Yesterday {time}",
+  "tomorrow_at": "Tomorrow {time}",
+  "date_at": "{date} {time}",
+  "empty_title": "Know when a scheduled job does not run",
+  "empty_text": "Add a job, then put one line at the end of it. If the line does not arrive on time, your phone gets an alert.",
+  "add_first": "Add your first job",
+  "add_job": "Add job",
+  "jobs": "Jobs",
+  "headline_missed": "{name} did not run",
+  "headline_failed": "{name} failed",
+  "headline_problems": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} job did not run or failed",
+        "countPlural=other": "{count} jobs did not run or failed"
+      }
+    }
+  ],
+  "headline_late": "{name} is late",
+  "headline_late_many": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} job is late",
+        "countPlural=other": "{count} jobs are late"
+      }
+    }
+  ],
+  "headline_waiting": "Waiting for the first check-in",
+  "headline_paused": "Every job is paused",
+  "headline_ok": "Every job ran on time",
+  "line_missed": "Missed {time}, {ago} ago",
+  "line_failed": "Failed {time}, {ago} ago",
+  "line_late": "Due {time}, {ago} late",
+  "line_new": "Waiting for the first check-in",
+  "line_paused": "Paused",
+  "status_ok": "On time",
+  "status_late": "Late",
+  "status_missed": "Did not run",
+  "status_failed": "Failed",
+  "status_new": "Waiting",
+  "status_paused": "Paused",
+  "outcome_ok": "Ran",
+  "outcome_late": "Late",
+  "outcome_missed": "Did not run",
+  "outcome_failed": "Failed",
+  "outcome_unknown": "Not known",
+  "outcome_due": "Expected",
+  "failed_code": "Failed, exit code {code}",
+  "now": "Now",
+  "range": "Range",
+  "range_day": "Day",
+  "range_week": "Week",
+  "range_90": "90 days",
+  "lane_none": "No check-in yet",
+  "lane_ends": "Last {last}, next {next}",
+  "lane_last": "Last {last}",
+  "no_runs_in_range": "No runs in this range",
+  "every_hour": "Every hour",
+  "every_span": "Every {span}",
+  "every_minutes": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Every {count} minute",
+        "countPlural=other": "Every {count} minutes"
+      }
+    }
+  ],
+  "every_hour_at": "Every hour at :{minute}",
+  "every_hours_at": [
+    {
+      "declarations": ["input minute", "input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Every {count} hour at :{minute}",
+        "countPlural=other": "Every {count} hours at :{minute}"
+      }
+    }
+  ],
+  "every_day_at": "Every day at {times}",
+  "weekdays_at": "Monday to Friday at {times}",
+  "every_weekday_at": "Every {days} at {times}",
+  "monthly_at": "Day {day} of every month at {times}",
+  "in_zone": "{schedule} ({zone})",
+  "schedule": "Schedule",
+  "next_expected": "Next expected",
+  "last_ran": "Last check-in",
+  "alert_after": "Alert me",
+  "alert_after_value": "{span} after it was due",
+  "after_first": "After the first check-in",
+  "not_while_paused": "Not while it is paused",
+  "history": "Last 90 days",
+  "history_summary": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} day with a problem in the last 90 days",
+        "countPlural=other": "{count} days with a problem in the last 90 days"
+      }
+    }
+  ],
+  "history_help": "Each square is a day. Tap one, or use the arrow keys, to read it.",
+  "day_none": "{date}: no runs",
+  "day_runs": "{date}: {parts}",
+  "part_ok": "{count} ran",
+  "part_late": "{count} late",
+  "part_missed": "{count} did not run",
+  "part_failed": "{count} failed",
+  "part_unknown": "{count} not known",
+  "durations": "How long it took",
+  "durations_summary": "Usually {typical}, longest {longest}",
+  "durations_help": "Each bar is one of the last 30 runs. Tap one, or use the arrow keys, to read it.",
+  "durations_none": "To see how long runs take, also call the address with /start when the job begins.",
+  "run_took": "{when}: {outcome}, {span}",
+  "run_plain": "{when}: {outcome}",
+  "runs": "Runs",
+  "only_problems": "Only problems",
+  "no_problems": "No problems recorded",
+  "no_runs": "No runs yet",
+  "show_more": "Show more",
+  "runs_failed": "Could not load the runs",
+  "run_due": "Due",
+  "run_started": "Started",
+  "run_finished": "Finished",
+  "drift_none": "on time",
+  "drift_after": "{span} after due",
+  "drift_before": "{span} before due",
+  "output": "Output",
+  "output_none": "This run sent no output.",
+  "output_cut": "Only the end was kept.",
+  "output_failed": "Could not load the output",
+  "output_find": "Search in outputs",
+  "output_no_match": "No output contains this",
+  "connect": "Connect the job",
+  "connect_text": "Add this line to the end of the job:",
+  "health": "Show it on a status page",
+  "health_text": "Check this address from your status page or uptime monitor:",
+  "copy": "Copy",
+  "copied": "Copied",
+  "copy_failed": "Select and copy it",
+  "edit": "Edit",
+  "pause": "Pause",
+  "resume": "Resume",
+  "delete": "Delete",
+  "delete_title": "Delete {name}?",
+  "delete_text": "Its history goes too, and its check-in address stops working.",
+  "cancel": "Cancel",
+  "save": "Save",
+  "action_failed": "That did not work. Try again.",
+  "add_title": "Add a job",
+  "edit_title": "Edit {name}",
+  "field_name": "Name",
+  "name_example": "Database backup",
+  "field_runs": "Runs",
+  "field_time": "At",
+  "field_weekday": "On",
+  "field_day": "Day of the month",
+  "field_every": "Every",
+  "field_cron": "Cron schedule",
+  "cron_help": "Five fields: minute, hour, day, month, weekday",
+  "field_zone": "Time zone",
+  "field_grace": "Alert me if it is late by",
+  "kind_every": "At an interval",
+  "kind_daily": "Every day",
+  "kind_weekly": "Every week",
+  "kind_monthly": "Every month",
+  "kind_cron": "Custom (cron)",
+  "error_name": "Give the job a name of up to 100 characters.",
+  "error_schedule": "This is not a schedule that ever runs.",
+  "error_too_often": "Leave at least 5 minutes between runs.",
+  "error_zone": "This is not a time zone, for example Europe/London.",
+  "alerts_off": "Alerts are off: no phone is set up yet.",
+  "test_alert": "Send a test alert",
+  "test_sent": "Sent. Look at your phone.",
+  "test_failed": "The alert service did not take it."
+}

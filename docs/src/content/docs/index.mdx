@@ -1,0 +1,41 @@
+---
+title: Punctual
+description: "Tells you when a cron job or backup is late, missed or failed, and shows what it printed."
+template: splash
+hero:
+  tagline: Tells you when a cron job or backup is late, missed or failed, and shows what it printed.
+  actions:
+    - text: Get started
+      link: /getting-started/quickstart/
+      icon: right-arrow
+    - text: How it works
+      link: /getting-started/overview/
+      icon: open-book
+      variant: minimal
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## What it does
+
+<CardGrid>
+	<LinkCard title="Schedules and grace" description="Say when a job should run and how late it may be." href="/features/schedules-and-grace/" />
+	<LinkCard title="Alerts" description="One alert when a job goes wrong, one when it is fine again." href="/features/alerts/" />
+	<LinkCard title="Time line" description="Every job on one time line of the day, with Now marked." href="/features/time-line/" />
+	<LinkCard title="History" description="90 days per job, run durations and the list of runs." href="/features/history/" />
+	<LinkCard title="Pause and edit" description="Change a schedule or stop watching a job for a while." href="/features/pause-and-edit/" />
+	<LinkCard title="When the product was offline" description="Runs it could not check are marked unknown, not missed." href="/features/own-outage/" />
+</CardGrid>
+
+## Quickstart
+
+1. Open the screen and choose **Add job**. Give it a name, a schedule and a grace.
+2. Copy the job's check-in line and add it to the end of the job:
+
+   ```sh
+   curl -fsS -m 10 --retry 5 -o /dev/null https://jobs.example.com/in/<key>
+   ```
+
+3. Let the job run. Its row shows the first check-in, and the job is now watched.
+
+The full walk-through is in the [Quickstart](/getting-started/quickstart/).

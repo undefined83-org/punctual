@@ -1,0 +1,29 @@
+/* theme.css — THIS PRODUCT's brand overrides for the token contract.
+ *
+ * Load order in your app: semantic.css first, then this file.
+ * Override ONLY what differs from the neutral fallbacks in semantic.css —
+ * a thin theme is valid. Every override here gets a row in DESIGN.md.
+ *
+ * Never invent a local token name. */
+
+:root {
+	/* ── Brand accent (semantic.css ships a neutral blue placeholder —
+	 *    every real product is expected to override these four) ── */
+	/* --color-accent: #3b5bdb; */
+	/* --color-accent-contrast: #ffffff; */
+	/* --color-accent-soft: rgba(59, 91, 219, 0.10); */
+	/* --color-accent-line: rgba(59, 91, 219, 0.30); */
+
+	/* ── Typography (override stacks if the brand departs from system) ── */
+	/* --font-title: var(--font-serif); */
+
+	/* ── Geometry ── */
+	/* --radius-control: var(--radius-md); */
+}
+
+/* Dark mode — mandatory. Redefine the same names; values only. */
+[data-theme='dark'] {
+	/* --color-bg: #0d1117; */
+	/* --color-surface: #161b22; */
+	/* --color-text: #e6edf3; */
+}

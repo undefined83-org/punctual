@@ -1,0 +1,64 @@
+---
+title: Overview
+description: "What the product does, how it fits together, and what to check when it breaks."
+sidebar:
+  order: 1
+  badge:
+    text: Start here
+    variant: tip
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## What it does
+
+A scheduled job, such as a backup or an index refresh, sends one web request when it
+finishes. This request is a **check-in**. The product knows when each job should check in.
+If a check-in does not arrive within the allowed delay, your phone gets an alert.
+
+It is made for one person, who signs in and sees every job on one screen: a time line of the
+day, with the history of each job. It is not a public status page.
+
+## The big picture
+
+```mermaid
+flowchart LR
+    job([Scheduled job]) -->|check-in<br/>/in/key| app
+    op([You, signed in]) -->|screen and /api/v1| app
+    subgraph app[Server]
+      checkin[Check-in handler]
+      pass[Pass every minute]
+      queue[Alert queue]
+    end
+    app -->|SQL| db[(PostgreSQL)]
+    queue -->|HTTP POST| push[ntfy, Telegram, Slack,<br/>Discord or your service]
+    push -->|alert| phone([You])
+```
+
+## Components
+
+| Component | What it does | Why it exists |
+|---|---|---|
+| Check-in address `/in/{key}` | Records a run when a job calls it | The only thing a job needs to know |
+| Pass every minute | Records `missed` runs for slots whose grace has passed and opens the next slot | Notices check-ins that never came |
+| Alert queue | Sends alerts to every channel, with retries for up to an hour | An alert is not lost when a channel is down for a short while |
+| Screen and REST API `/api/v1` | Adds, edits, pauses and deletes jobs; shows the time line and history | Your one screen |
+| PostgreSQL | Jobs, runs and the alert queue | The only state |
+| Alert channels | ntfy, Telegram, Slack, Discord, a webhook or a push service | Bring the alert to you |
+
+## When it breaks
+
+| Symptom | First thing to check |
+|---|---|
+| A job shows `missed` but it ran | Whether its check-in reached the server; see [Troubleshooting](/operations/troubleshooting/) |
+| No alerts arrive | The screen says "Alerts are off", or the test alert fails |
+| Many jobs show `unknown` runs | The product itself was not running; see [When the product was offline](/features/own-outage/) |
+| The screen does not load | `GET /healthz` and `GET /readyz`; see [Monitoring](/operations/monitoring/) |
+
+## Next steps
+
+<CardGrid>
+	<LinkCard title="Quickstart" description="Add a job and see its first check-in." href="/getting-started/quickstart/" />
+	<LinkCard title="Connect a job" description="Check-in lines for cron, Kubernetes, CI and more." href="/using/connect-a-job/" />
+	<LinkCard title="Glossary" description="Job, check-in, due, grace, slot." href="/reference/glossary/" />
+</CardGrid>

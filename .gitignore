@@ -1,0 +1,13 @@
+.env
+/node_modules/
+/build/
+/.svelte-kit/
+/src/lib/paraglide/
+/.pnpm-store/
+/.npm/
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+.DS_Store
+.codegraph/
+/project.inlang/*
+!/project.inlang/settings.json

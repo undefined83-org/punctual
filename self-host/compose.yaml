@@ -1,0 +1,125 @@
+# Punctual on one machine: the screen, the check-in address, a sign-in and HTTPS.
+# Run `sh setup.sh` once, then `docker compose up -d`. See the "Self-host" page of the docs.
+name: punctual
+
+x-app: &app
+  image: ghcr.io/undefined83-org/punctual:${PUNCTUAL_VERSION:-latest}
+  # "migrate" gets or builds the image once for both.
+  pull_policy: never
+
+x-database: &database
+  PUNCTUAL_DATABASE_URL: postgres://punctual:${POSTGRES_PASSWORD:?run setup.sh first}@postgres:5432/punctual
+
+services:
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?run setup.sh first}
+      TLS: ${TLS_MODE:+tls ${TLS_MODE}}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    networks:
+      default:
+        # Punctual reaches the sign-in under the same address as your browser.
+        aliases: ["${DOMAIN}"]
+
+  # Certificates Punctual trusts: the usual ones, plus Caddy's own for a local address.
+  certificates:
+    image: caddy:2.11-alpine
+    depends_on: [caddy]
+    environment:
+      DOMAIN: ${DOMAIN}
+      TLS_MODE: ${TLS_MODE:-}
+    volumes:
+      - caddy:/data:ro
+      - certificates:/certificates
+    command:
+      - sh
+      - -ec
+      - |
+        cat /etc/ssl/certs/ca-certificates.crt > /tmp/all.crt
+        case "$$TLS_MODE:$$DOMAIN" in
+          internal:* | *.localhost)
+            root=/data/caddy/pki/authorities/local/root.crt
+            until [ -s "$$root" ]; do sleep 1; done
+            cat "$$root" >> /tmp/all.crt ;;
+        esac
+        install -m 644 /tmp/all.crt /certificates/all.crt
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?run setup.sh first}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?run setup.sh first}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?run setup.sh first}
+    volumes:
+      - ./dex.yaml:/etc/dex/config.yaml:ro
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: punctual
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: punctual
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U punctual -d punctual"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    build: ..
+    pull_policy: missing
+    restart: "no"
+    environment: *database
+    command: ["scripts/migrate.ts", "up"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  punctual:
+    <<: *app
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      <<: *database
+      PUNCTUAL_PUBLIC_URL: https://${DOMAIN}
+      PUNCTUAL_SESSION_KEY: ${SESSION_KEY:?run setup.sh first}
+      PUNCTUAL_OIDC_ISSUER: https://${DOMAIN}/dex
+      PUNCTUAL_OIDC_AUTHORIZE_ENDPOINT: https://${DOMAIN}/dex/auth
+      PUNCTUAL_OIDC_TOKEN_ENDPOINT: https://${DOMAIN}/dex/token
+      PUNCTUAL_OIDC_JWKS_URI: https://${DOMAIN}/dex/keys
+      PUNCTUAL_OIDC_CLIENT_ID: punctual
+      PUNCTUAL_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+      # The account in .env. Its id is fixed in dex.yaml.
+      PUNCTUAL_OIDC_OPERATOR_SUBJECT: ${OPERATOR_SUBJECT:-CiQ1ZjBjN2M1Mi02ZjBlLTRhNTMtOWQxYi02ZjdhMmYxZjdhMTASBWxvY2Fs}
+      PUNCTUAL_TIME_ZONE: ${TIME_ZONE:-UTC}
+      PUNCTUAL_NTFY_URL: ${NTFY_URL:-}
+      PUNCTUAL_NTFY_TOKEN: ${NTFY_TOKEN:-}
+      PUNCTUAL_SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      PUNCTUAL_DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      PUNCTUAL_TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      PUNCTUAL_TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      PUNCTUAL_WEBHOOK_URL: ${WEBHOOK_URL:-}
+      PUNCTUAL_WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      NODE_EXTRA_CA_CERTS: /certificates/all.crt
+    volumes:
+      - certificates:/certificates:ro
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      certificates: { condition: service_completed_successfully }
+      dex: { condition: service_started }
+
+volumes:
+  caddy:
+  certificates:
+  postgres:
