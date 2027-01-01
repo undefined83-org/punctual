@@ -278,6 +278,14 @@ export function readLogLevel(env: Env = process.env): string {
   return env.PUNCTUAL_LOG_LEVEL || DEFAULT_LOG_LEVEL;
 }
 
+/** Database URL and migrations directory for scripts/migrate.ts. */
+export function readMigrateEnv(env: Env = process.env): { url: string | undefined; dir: string } {
+  return {
+    url: env.PUNCTUAL_DATABASE_URL || undefined,
+    dir: env.PUNCTUAL_MIGRATIONS_PATH || 'db/migrations'
+  };
+}
+
 /** adapter-node reads the public address from ORIGIN, when build/handler.js loads. */
 export function setOrigin(env: Env = process.env): void {
   if (env.PUNCTUAL_PUBLIC_URL) env.ORIGIN ??= env.PUNCTUAL_PUBLIC_URL;

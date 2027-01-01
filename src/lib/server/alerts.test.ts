@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import type pg from 'pg';
 import { expect, it } from 'vitest';
-import { messageOf, type Alert } from './alerts.ts';
+import { deliver, messageOf, type Alert, type AlertChannel } from './alerts.ts';
 
 const about = {
   id: '3f0e8f6e-5f0a-4c39-9a57-0f4a51d6a001',
@@ -50,4 +51,28 @@ it('counts the jobs an outage touched', () => {
     messageOf({ ...away, jobs } as Alert, 'UTC', 'https://p.example').message;
   expect(text(1)).toContain('1 job could');
   expect(text(3)).toContain('3 jobs could');
+});
+
+it('does not rethrow when INSERT into alerts_sent fails after a successful send', async () => {
+  let sends = 0;
+  let inserts = 0;
+  const channel: AlertChannel = {
+    name: 'ntfy',
+    async send() {
+      sends++;
+    }
+  };
+  const query = async (sql: string) => {
+    if (sql.includes('INSERT INTO alerts_sent')) {
+      inserts++;
+      throw new Error('db connection dropped');
+    }
+    return { rows: [], rowCount: 0 };
+  };
+  const client = { query, release() {} };
+  const pool = { query, connect: async () => client } as unknown as pg.Pool;
+  const msg = messageOf({ id: about.id, kind: 'test' }, 'UTC', 'https://p.example');
+  await expect(deliver(pool, channel, msg)).resolves.toBe('sent');
+  expect(sends).toBe(1);
+  expect(inserts).toBeGreaterThanOrEqual(1);
 });

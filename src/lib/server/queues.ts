@@ -89,8 +89,8 @@ export async function installQueues(url: string): Promise<void> {
     schedule: false
   });
   boss.on('error', (err) => log.error({ err }, 'jobs_install_error'));
-  await boss.start();
   try {
+    await boss.start();
     for (const q of QUEUES) {
       const { policy = 'standard', ...options } = { policy: undefined, ...q.options };
       const existing = await boss.getQueue(q.name);
@@ -103,7 +103,9 @@ export async function installQueues(url: string): Promise<void> {
       await boss.updateQueue(q.name, options);
     }
   } finally {
-    await boss.stop({ graceful: false });
+    await boss.stop({ graceful: false }).catch((stopErr) => {
+      log.warn({ err: stopErr }, 'jobs_install_stop_failed');
+    });
   }
 }
 

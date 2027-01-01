@@ -96,15 +96,18 @@ export interface ClosedSlot {
 /** Rules 2 and 3: the slots whose deadline has passed, oldest first, and the slot that opens. */
 export function closeSlots(
   job: Pick<JobState, 'schedule' | 'graceMs' | 'nextDueAt'>,
-  outage: Outage | null,
+  outage: Outage | readonly Outage[] | null,
   now: Date
 ): { closed: ClosedSlot[]; nextDueAt: Date | null } {
+  const outages = !outage ? [] : Array.isArray(outage) ? outage : [outage];
   const closed: ClosedSlot[] = [];
   let due = job.nextDueAt;
   const later = due && duesAfter(job.schedule, due);
   while (due && later && deadline(due, job.graceMs) < now.getTime() && closed.length < MAX_SLOTS) {
     // Nobody listened for part of this slot, so the check-in may have come.
-    const deaf = outage && due <= outage.to && deadline(due, job.graceMs) >= outage.from.getTime();
+    const end = deadline(due, job.graceMs);
+    const current = due;
+    const deaf = outages.some((o) => current <= o.to && end >= o.from.getTime());
     closed.push({ dueAt: due, outcome: deaf ? 'unknown' : 'missed' });
     due = later.next().value;
   }

@@ -10,9 +10,11 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { log } from './log.ts';
+import { TrustedError } from './safe-err.ts';
 import { withTransaction } from './tx.ts';
 
 const NO_TX_LOCK_TIMEOUT = '5s';
+const MIGRATION_LOCK_KEY = 'punctual_migrations';
 const CREATE_CONCURRENTLY_RE =
   /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\b/i;
 
@@ -63,7 +65,7 @@ async function runOutsideTransaction(
       try {
         await client.query(stmt);
       } catch (err) {
-        throw new Error(`apply migration ${file}: ${(err as Error).message}`, { cause: err });
+        throw new TrustedError(`apply_migration_failed:${file}`, { cause: err });
       }
     }
     await finish(client);
@@ -127,8 +129,37 @@ async function ensureTable(pool: pg.Pool): Promise<void> {
 
 const inTx = withTransaction;
 
+/** Serializes concurrent migration runs across processes with a session advisory lock. */
+export async function withMigrationLock<T>(pool: pg.Pool, work: () => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  let locked = false;
+  let broken: Error | undefined;
+  try {
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [MIGRATION_LOCK_KEY]);
+    locked = true;
+    return await work();
+  } finally {
+    if (locked) {
+      try {
+        await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [
+          MIGRATION_LOCK_KEY
+        ]);
+      } catch (unlockErr) {
+        log.warn({ err: unlockErr }, 'migrate_unlock_failed');
+        broken = unlockErr instanceof Error ? unlockErr : new Error('migrate_unlock_failed');
+      }
+    }
+    client.release(broken);
+  }
+}
+
 /** Applies every pending .up.sql in version order. Returns the versions applied. */
-export async function migrateUp(pool: pg.Pool, dir: string): Promise<number[]> {
+export async function migrateUp(
+  pool: pg.Pool,
+  dir: string,
+  opts: { locked?: boolean } = {}
+): Promise<number[]> {
+  if (!opts.locked) return withMigrationLock(pool, () => migrateUp(pool, dir, { locked: true }));
   await ensureTable(pool);
   const applied: number[] = [];
   for (const m of await listMigrations(dir, '.up.sql')) {
@@ -147,7 +178,7 @@ export async function migrateUp(pool: pg.Pool, dir: string): Promise<number[]> {
         try {
           await c.query(body);
         } catch (err) {
-          throw new Error(`apply migration ${m.file}: ${(err as Error).message}`, { cause: err });
+          throw new TrustedError(`apply_migration_failed:${m.file}`, { cause: err });
         }
         await c.query('INSERT INTO schema_migrations (version) VALUES ($1)', [m.version]);
       });
@@ -158,13 +189,18 @@ export async function migrateUp(pool: pg.Pool, dir: string): Promise<number[]> {
 }
 
 /** Reverts the most recently applied migration. Returns its version, or null if none. */
-export async function migrateDown(pool: pg.Pool, dir: string): Promise<number | null> {
+export async function migrateDown(
+  pool: pg.Pool,
+  dir: string,
+  opts: { locked?: boolean } = {}
+): Promise<number | null> {
+  if (!opts.locked) return withMigrationLock(pool, () => migrateDown(pool, dir, { locked: true }));
   await ensureTable(pool);
   const { rows } = await pool.query('SELECT max(version) AS v FROM schema_migrations');
   if (rows[0].v === null) return null;
   const version = Number(rows[0].v);
   const m = (await listMigrations(dir, '.down.sql')).find((x) => x.version === version);
-  if (!m) throw new Error(`no down migration for version ${version}`);
+  if (!m) throw new TrustedError(`no_down_migration:${version}`);
   const body = await readFile(join(dir, m.file), 'utf8');
   if (isNoTransaction(body)) {
     await runOutsideTransaction(pool, body, m.file, async (c) => {
@@ -172,7 +208,11 @@ export async function migrateDown(pool: pg.Pool, dir: string): Promise<number | 
     });
   } else {
     await inTx(pool, async (c) => {
-      await c.query(body);
+      try {
+        await c.query(body);
+      } catch (err) {
+        throw new TrustedError(`revert_migration_failed:${m.file}`, { cause: err });
+      }
       await c.query('DELETE FROM schema_migrations WHERE version = $1', [version]);
     });
   }

@@ -5,12 +5,14 @@
 //   node scripts/migrate.ts up      apply every pending migration
 //   node scripts/migrate.ts down    revert the most recent one
 
+import type pg from 'pg';
+import { readMigrateEnv } from '../src/lib/server/config.ts';
 import { connect } from '../src/lib/server/db.ts';
-import { migrateDown, migrateUp } from '../src/lib/server/migrate.ts';
+import { migrateDown, migrateUp, withMigrationLock } from '../src/lib/server/migrate.ts';
 import { installQueues } from '../src/lib/server/queues.ts';
+import { safeErr } from '../src/lib/server/safe-err.ts';
 
-const dir = process.env.PUNCTUAL_MIGRATIONS_PATH || 'db/migrations';
-const url = process.env.PUNCTUAL_DATABASE_URL;
+const { dir, url } = readMigrateEnv();
 const cmd = process.argv[2] ?? 'up';
 
 if (!url) {
@@ -22,22 +24,32 @@ if (cmd !== 'up' && cmd !== 'down') {
   process.exit(2);
 }
 
-// Migrations run without the request pool's statement cap.
-const pool = await connect(url, { statementTimeoutMs: 0 });
+// Migrations run without the request pool's statement cap, serialized by an advisory lock.
+let pool: pg.Pool | undefined;
 try {
-  if (cmd === 'up') {
-    const applied = await migrateUp(pool, dir);
-    await installQueues(url);
-    process.stdout.write(
-      `ok applied=${applied.length ? applied.join(',') : 'none'} queues=installed\n`
-    );
-  } else {
-    const v = await migrateDown(pool, dir);
-    process.stdout.write(`ok reverted=${v ?? 'none'}\n`);
-  }
+  pool = await connect(url, { statementTimeoutMs: 0 });
+  const activePool = pool;
+  await withMigrationLock(activePool, async () => {
+    if (cmd === 'up') {
+      const applied = await migrateUp(activePool, dir, { locked: true });
+      await installQueues(url);
+      process.stdout.write(
+        `ok applied=${applied.length ? applied.join(',') : 'none'} queues=installed\n`
+      );
+    } else {
+      const v = await migrateDown(activePool, dir, { locked: true });
+      process.stdout.write(`ok reverted=${v ?? 'none'}\n`);
+    }
+  });
 } catch (err) {
-  process.stderr.write(`error: ${(err as Error).message}\n`);
+  // Never print raw error messages: they may contain database URLs or credentials.
+  process.stderr.write(`error: ${JSON.stringify(safeErr(err))}\n`);
   process.exitCode = 1;
 } finally {
-  await pool.end();
+  if (pool) {
+    await pool.end().catch((endErr) => {
+      process.stderr.write(`error: ${JSON.stringify(safeErr(endErr))}\n`);
+      process.exitCode = 1;
+    });
+  }
 }

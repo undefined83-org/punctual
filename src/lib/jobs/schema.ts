@@ -90,7 +90,12 @@ export const runOutput = z.object({
 export const runsOutput = z.object({ runs: z.array(listedRun), next: z.string().nullable() });
 
 export const jobInput = z.object({
-  name: z.string().trim().min(1).max(100),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .refine((s) => !s.includes('\0')),
   schedule,
   grace_seconds: z.int().min(GRACE.min).max(GRACE.max)
 });

@@ -4,7 +4,12 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Schedule } from '../../src/lib/jobs/schema.ts';
-import type { Alert, QueueAlert } from '../../src/lib/server/alerts.ts';
+import {
+  deliver,
+  type Alert,
+  type AlertChannel,
+  type QueueAlert
+} from '../../src/lib/server/alerts.ts';
 import { recordCheckin, recordStart } from '../../src/lib/server/checkin.ts';
 import { deadlinePass, prune } from '../../src/lib/server/deadlines.ts';
 import { addJob, changeJob } from '../../src/lib/server/edit.ts';
@@ -182,6 +187,31 @@ describe('slots', () => {
     expect(await outcomes(a.id)).toEqual(['missed', 'ok']);
     expect((await read(b.id, at(21, '03:20:01'))).status).toBe('late');
   });
+
+  it('marks slots from an earlier outage unknown even after a second outage follows', async () => {
+    // 5-minute job: a 48h outage (576 slots) exceeds MAX_SLOTS=500, so pass 1 leaves 75 slots open.
+    const fiveMin: Schedule = { kind: 'cron', expr: '*/5 * * * *', tz: 'UTC' };
+    const id = await addJob(pg.pool, { name: 'Frequent', schedule: fiveMin, grace_seconds: 60 });
+    const { rows } = await pg.pool.query<{ checkin_key: string }>(
+      'SELECT checkin_key FROM jobs WHERE id = $1',
+      [id]
+    );
+    await recordCheckin(pg.pool, queue, rows[0].checkin_key, at(20, '00:00:00'), OK);
+    await pass(at(20, '00:00:00'));
+    // Outage 1: 20 Dec 00:00 .. 22 Dec 00:00. Closes first 500 slots as unknown.
+    await pass(at(22, '00:00:00'));
+    // Outage 2: 22 Dec 00:00 .. 22 Dec 00:10. Closes the remaining slots from outage 1.
+    await pass(at(22, '00:10:00'));
+    const { rows: bad } = await pg.pool.query<{ outcome: string; n: number }>(
+      'SELECT outcome, count(*)::int AS n FROM runs WHERE job_id = $1 GROUP BY 1 ORDER BY 1',
+      [id]
+    );
+    expect(bad).toEqual([
+      { outcome: 'ok', n: 1 },
+      { outcome: 'unknown', n: 577 }
+    ]);
+    expect(alerts.filter((a) => a.kind === 'missed')).toEqual([]);
+  });
 });
 
 describe('reading', () => {
@@ -195,6 +225,16 @@ describe('reading', () => {
     ]);
     expect(job.runs).toEqual([]);
     expect(job.last_run?.finished_at).toBe('2026-12-20T03:00:10.000Z');
+  });
+
+  it('includes runs from the first midnight hour on a fall-back DST day at the 90-day edge', async () => {
+    // 2026-11-01 in America/Havana falls back at 01:00 -> 00:00 (04:30Z is 00:30 CDT, first midnight hour).
+    const { id } = await add(DAILY, new Date('2026-11-01T04:30:00Z'));
+    // 2027-01-29 - 89 days = 2026-11-01 (oldest calendar day of the 90-day history).
+    const job = await read(id, new Date('2027-01-29T12:00:00Z'), 'America/Havana');
+    expect(job.days).toEqual([
+      { date: '2026-11-01', ok: 1, late: 0, missed: 0, failed: 0, unknown: 0 }
+    ]);
   });
 
   it('pages runs newest first and filters the problems', async () => {
@@ -220,5 +260,43 @@ describe('reading', () => {
     expect(await prune(pg.pool, new Date('2028-01-20T00:00:00Z'))).toEqual({ runs: 0 });
     expect(await prune(pg.pool, new Date('2028-01-25T00:00:00Z'))).toEqual({ runs: 1 });
     expect(await outcomes(id)).toEqual([]);
+  });
+
+  it('delivers an alert only once when two workers process the same message concurrently', async () => {
+    let sends = 0;
+    const channel: AlertChannel = {
+      name: 'ntfy',
+      async send() {
+        sends++;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+    };
+    const msg = {
+      id: '3f0e8f6e-5f0a-4c39-9a57-0f4a51d6a099',
+      kind: 'test' as const,
+      title: 'Test',
+      message: 'Test',
+      link: 'https://p.example/'
+    };
+    const results = await Promise.all([
+      deliver(pg.pool, channel, msg),
+      deliver(pg.pool, channel, msg)
+    ]);
+    expect(sends).toBe(1);
+    expect(results.sort()).toEqual(['already_sent', 'sent']);
+
+    // A failed send must not block or suppress a subsequent retry.
+    let attempt = 0;
+    const flaky: AlertChannel = {
+      name: 'ntfy',
+      async send() {
+        attempt++;
+        if (attempt === 1) throw new Error('temporary failure');
+      }
+    };
+    const retryMsg = { ...msg, id: '3f0e8f6e-5f0a-4c39-9a57-0f4a51d6a098' };
+    await expect(deliver(pg.pool, flaky, retryMsg)).rejects.toThrow('temporary failure');
+    await expect(deliver(pg.pool, flaky, retryMsg)).resolves.toBe('sent');
+    expect(attempt).toBe(2);
   });
 });

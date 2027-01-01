@@ -3,7 +3,7 @@
 // How close together a cron schedule can fire (schedule.ts refuses schedules
 // that fire more often than every 5 minutes).
 
-import { CronExpressionParser } from 'cron-parser';
+import { cronDuesAfter, parseCron } from './cron.ts';
 
 /** A cron field of digits, `*`, `,`, `-` and `/` only: no names, `H`, `L`, `W`, `#` or `?`. */
 const CRON_FIELD = /^[0-9*,/-]+$/;
@@ -43,22 +43,19 @@ function offsetChanges(tz: string): number[] {
 
 /** The smallest gap between consecutive occurrences in [from, to), at most CRON_WINDOW_MAX of them. */
 function windowGap(schedule: string, tz: string, from: number, to: number): number {
-  const it = CronExpressionParser.parse(schedule, {
-    tz,
-    currentDate: new Date(from),
-    endDate: new Date(to)
-  });
   let prev: number | null = null;
   let min = Infinity;
-  for (let i = 0; i < CRON_WINDOW_MAX; i++) {
-    let t: number;
-    try {
-      t = it.next().getTime();
-    } catch {
-      break; // past endDate
+  let count = 0;
+  try {
+    for (const due of cronDuesAfter(schedule, tz, new Date(from))) {
+      const t = due.getTime();
+      if (t >= to || count >= CRON_WINDOW_MAX) break;
+      if (prev !== null) min = Math.min(min, t - prev);
+      prev = t;
+      count++;
     }
-    if (prev !== null) min = Math.min(min, t - prev);
-    prev = t;
+  } catch {
+    return min; // impossible date such as 31 February
   }
   return min;
 }
@@ -73,7 +70,7 @@ export function cronMinGapMs(schedule: string, tz: string): number | null {
   const fields = schedule.trim().split(/\s+/);
   if (fields.length !== 5 || !fields.every((f) => CRON_FIELD.test(f))) return null;
   try {
-    CronExpressionParser.parse(schedule, { tz, strict: false });
+    parseCron(schedule);
   } catch {
     return null;
   }

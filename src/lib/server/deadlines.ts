@@ -10,20 +10,58 @@ import { closeSlots, outageBetween, type Outage } from './rules.ts';
 import { alertRun, lockJob, stateOf } from './store.ts';
 import { withTransaction } from './tx.ts';
 
-/** Marks this pass, and returns our last outage: a new one is alerted once. */
-async function beat(pool: pg.Pool, queue: QueueAlert, now: Date): Promise<Outage | null> {
+interface StoredOutage {
+  from: string;
+  to: string;
+}
+
+const OUTAGE_KEEP_MARGIN_MS = 60_000;
+
+function parseOutages(
+  raw: StoredOutage[] | null | undefined,
+  downFrom: Date | null | undefined,
+  downTo: Date | null | undefined
+): Outage[] {
+  const out: Outage[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item?.from === 'string' && typeof item?.to === 'string') {
+        out.push({ from: new Date(item.from), to: new Date(item.to) });
+      }
+    }
+  }
+  if (!out.length && downFrom && downTo) out.push({ from: downFrom, to: downTo });
+  return out;
+}
+
+/** Marks this pass, and returns every own outage that can still touch an open slot. */
+async function beat(pool: pg.Pool, queue: QueueAlert, now: Date): Promise<Outage[]> {
   return withTransaction(pool, async (c) => {
-    const { rows } = await c.query<{ at: Date; down_from: Date | null; down_to: Date | null }>(
-      'SELECT at, down_from, down_to FROM heartbeat FOR UPDATE'
-    );
+    const { rows } = await c.query<{
+      at: Date;
+      down_from: Date | null;
+      down_to: Date | null;
+      outages: StoredOutage[] | null;
+    }>('SELECT at, down_from, down_to, outages FROM heartbeat FOR UPDATE');
     const old = rows[0];
     const outage = outageBetween(old?.at ?? null, now);
     const from = outage?.from ?? old?.down_from ?? null;
     const to = outage?.to ?? old?.down_to ?? null;
+    const all = parseOutages(old?.outages, old?.down_from, old?.down_to);
+    if (outage) all.push(outage);
+    const oldest = await c.query<{ oldest: Date | null }>(
+      'SELECT min(next_due_at) AS oldest FROM jobs WHERE next_due_at IS NOT NULL'
+    );
+    const floor = (oldest.rows[0].oldest ?? now).getTime() - OUTAGE_KEEP_MARGIN_MS;
+    const kept = all.filter((o) => o.to.getTime() >= floor);
+    const encoded = JSON.stringify(
+      kept.map((o) => ({ from: o.from.toISOString(), to: o.to.toISOString() }))
+    );
     await c.query(
-      `INSERT INTO heartbeat (at, down_from, down_to) VALUES ($1, $2, $3)
-       ON CONFLICT (one) DO UPDATE SET at = $1, down_from = $2, down_to = $3`,
-      [now, from, to]
+      `INSERT INTO heartbeat (at, down_from, down_to, outages) VALUES ($1, $2, $3, $4::jsonb)
+       ON CONFLICT (one) DO UPDATE
+         SET at = $1, down_from = $2, down_to = $3, outages = $4::jsonb`,
+      [now, from, to, encoded]
     );
     if (outage) {
       const count = await c.query<{ n: number }>(
@@ -44,7 +82,7 @@ async function beat(pool: pg.Pool, queue: QueueAlert, now: Date): Promise<Outage
         });
       }
     }
-    return from && to ? { from, to } : null;
+    return kept;
   });
 }
 
@@ -52,14 +90,14 @@ async function closeJob(
   pool: pg.Pool,
   queue: QueueAlert,
   id: string,
-  outage: Outage | null,
+  outages: readonly Outage[],
   now: Date
 ): Promise<number> {
   return withTransaction(pool, async (c) => {
     // A check-in may have answered the slot while this pass waited for the row.
     const job = await lockJob(c, 'id', id);
     if (!job) return 0;
-    const { closed, nextDueAt } = closeSlots(stateOf(job), outage, now);
+    const { closed, nextDueAt } = closeSlots(stateOf(job), outages, now);
     if (!closed.length) return 0;
     await c.query(
       `INSERT INTO runs (job_id, outcome, due_at)

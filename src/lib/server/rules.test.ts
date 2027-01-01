@@ -112,6 +112,34 @@ describe('planCheckin', () => {
       nextDueAt: new Date('2026-11-02T06:55:00Z')
     });
   });
+
+  it('does not miss an on-time check-in across Australia/Lord_Howe DST changes', () => {
+    // Spring-forward: first check-in at 01:30 LHST opens 02:30 LHDT (15:30Z), not 03:30 LHDT.
+    const spring = job({
+      schedule: { kind: 'cron', expr: '30 2 * * *', tz: 'Australia/Lord_Howe' },
+      graceMs: 10 * 60_000,
+      nextDueAt: null
+    });
+    const opened = plan(spring, new Date('2026-10-03T15:00:00Z'));
+    expect(opened.nextDueAt).toEqual(new Date('2026-10-03T15:30:00Z'));
+    const onTime = plan(
+      { ...spring, nextDueAt: opened.nextDueAt },
+      new Date('2026-10-03T15:30:10Z')
+    );
+    expect(onTime).toMatchObject({
+      outcome: 'ok',
+      dueAt: new Date('2026-10-03T15:30:00Z'),
+      nextDueAt: new Date('2026-10-04T15:30:00Z')
+    });
+    // Fall-back: 02:00 daily job opens 02:00 LHST (15:30Z) without throwing.
+    const fall = job({
+      schedule: { kind: 'cron', expr: '0 2 * * *', tz: 'Australia/Lord_Howe' },
+      graceMs: 10 * 60_000,
+      nextDueAt: new Date('2026-04-03T15:00:00Z')
+    });
+    const prev = plan(fall, new Date('2026-04-03T15:00:05Z'));
+    expect(prev.nextDueAt).toEqual(new Date('2026-04-04T15:30:00Z'));
+  });
 });
 
 describe('closeSlots', () => {
@@ -139,6 +167,21 @@ describe('closeSlots', () => {
     expect(outcomes('05:10:00')).toEqual(['unknown', 'unknown']);
     // 05:00 was due while we were away and expires after it; 06:00 is an ordinary miss.
     expect(outcomes('06:31:00')).toEqual(['unknown', 'unknown', 'unknown', 'missed']);
+  });
+
+  it('tracks multiple disjoint outages without excusing slots strictly between them', () => {
+    const outages = [
+      { from: at('03:10:00'), to: at('03:20:00') },
+      { from: at('05:10:00'), to: at('05:20:00') }
+    ];
+    const outcomes = closeSlots(
+      job({ schedule: HOURLY, graceMs: 600_000 }),
+      outages,
+      at('06:31:00')
+    ).closed.map((s) => s.outcome);
+    // 03:00..03:10 touches outage 1, 04:00..04:10 is between outages (missed),
+    // 05:00..05:10 touches outage 2, 06:00..06:10 is after both (missed).
+    expect(outcomes).toEqual(['unknown', 'missed', 'unknown', 'missed']);
   });
 
   it('sees an outage only in a gap over 5 minutes', () => {

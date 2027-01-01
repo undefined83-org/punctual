@@ -22,7 +22,9 @@ describe('scheduleProblem', () => {
     [cron('0 0 3 * * *'), 'invalid_schedule'],
     [cron('@daily'), 'invalid_schedule'],
     [cron('0 3 * * *', 'Mars/Base'), 'invalid_time_zone'],
-    [cron('0 3 * * *', '+02:00'), 'invalid_time_zone']
+    [cron('0 3 * * *', '+02:00'), 'invalid_time_zone'],
+    // 01:56 LHST (15:26Z) to 02:30 LHDT (15:30Z) is 4 minutes at Lord Howe spring-forward.
+    [cron('30,56 1,2 * * *', 'Australia/Lord_Howe'), 'schedule_too_often']
   ])('%j gives %s', (s, problem) => expect(scheduleProblem(s)).toBe(problem));
 });
 
@@ -72,6 +74,79 @@ describe('nextDue', () => {
     expect(next(cron('30 2 * * *', 'America/New_York'), '2026-03-08T07:05:00Z')).toBe(
       '2026-03-08T07:30:00.000Z'
     );
+  });
+
+  it('handles half-hour DST changes in Australia/Lord_Howe without throwing or skipping', () => {
+    // Fall-back on 2026-04-05 (02:00 +11:00 -> 01:30 +10:30 at 15:00Z): must not throw loop limit.
+    expect(next(cron('0 2 * * *', 'Australia/Lord_Howe'), '2026-04-04T12:00:00Z')).toBe(
+      '2026-04-04T15:30:00.000Z'
+    );
+    expect(next(cron('15 2 * * *', 'Australia/Lord_Howe'), '2026-04-04T12:00:00Z')).toBe(
+      '2026-04-04T15:45:00.000Z'
+    );
+    expect(next(cron('0 1 * * *', 'Australia/Lord_Howe'), '2026-04-04T12:00:00Z')).toBe(
+      '2026-04-04T14:00:00.000Z'
+    );
+    expect(next(cron('0 3 * * *', 'Australia/Lord_Howe'), '2026-04-04T12:00:00Z')).toBe(
+      '2026-04-04T16:30:00.000Z'
+    );
+    expect(next(cron('0 * * * *', 'Australia/Lord_Howe'), '2026-04-04T14:00:00Z')).toBe(
+      '2026-04-04T15:30:00.000Z'
+    );
+    // Repeated 01:30..01:59 fires once for a daily job, even when queried inside the second 01:30..01:59.
+    expect(next(cron('45 1 * * *', 'Australia/Lord_Howe'), '2026-04-04T15:05:00Z')).toBe(
+      '2026-04-05T15:15:00.000Z'
+    );
+    // Spring-forward on 2026-10-04 (02:00 +10:30 -> 02:30 +11:00 at 15:30Z):
+    // 02:00 and 02:15 shift +30 min to 02:30 and 02:45 LHDT rather than skipping the day.
+    expect(next(cron('0 2 * * *', 'Australia/Lord_Howe'), '2026-10-03T12:00:00Z')).toBe(
+      '2026-10-03T15:30:00.000Z'
+    );
+    expect(next(cron('15 2 * * *', 'Australia/Lord_Howe'), '2026-10-03T12:00:00Z')).toBe(
+      '2026-10-03T15:45:00.000Z'
+    );
+    // 02:30 LHDT exists at 15:30Z and must not jump to 03:30 LHDT (16:30Z).
+    expect(next(cron('30 2 * * *', 'Australia/Lord_Howe'), '2026-10-03T15:00:00Z')).toBe(
+      '2026-10-03T15:30:00.000Z'
+    );
+    // Sub-hourly schedule must not skip 02:30 and 02:45 LHDT.
+    expect(next(cron('*/15 * * * *', 'Australia/Lord_Howe'), '2026-10-03T15:15:00Z')).toBe(
+      '2026-10-03T15:30:00.000Z'
+    );
+    expect(next(cron('*/15 * * * *', 'Australia/Lord_Howe'), '2026-10-03T15:30:00Z')).toBe(
+      '2026-10-03T15:45:00.000Z'
+    );
+  });
+
+  it('stays consistent across both DST changes in Lord_Howe, Berlin and New_York', () => {
+    const windows = [
+      ['Australia/Lord_Howe', '2026-04-04T13:00:00Z', '2026-04-04T17:00:00Z'],
+      ['Australia/Lord_Howe', '2026-10-03T13:00:00Z', '2026-10-03T17:00:00Z'],
+      ['Europe/Berlin', '2026-03-28T23:30:00Z', '2026-03-29T03:30:00Z'],
+      ['Europe/Berlin', '2026-10-24T23:30:00Z', '2026-10-25T03:30:00Z'],
+      ['America/New_York', '2026-03-08T05:30:00Z', '2026-03-08T09:30:00Z'],
+      ['America/New_York', '2026-11-01T04:30:00Z', '2026-11-01T08:30:00Z']
+    ] as const;
+    for (const [tz, startIso, endIso] of windows) {
+      for (const expr of ['0 2 * * *', '15 2 * * *', '30 2 * * *', '45 1 * * *', '*/15 * * * *']) {
+        const s = cron(expr, tz);
+        const startMs = Date.parse(startIso);
+        const endMs = Date.parse(endIso);
+        const canon: number[] = [];
+        let cur = new Date(startMs - 12 * 3_600_000);
+        while (cur.getTime() <= endMs + 36 * 3_600_000) {
+          cur = nextDue(s, cur);
+          canon.push(cur.getTime());
+        }
+        for (let ms = startMs; ms <= endMs; ms += 10 * 60_000) {
+          const want = canon.find((c) => c > ms);
+          expect(
+            nextDue(s, new Date(ms)).getTime(),
+            `${tz} ${expr} @ ${new Date(ms).toISOString()}`
+          ).toBe(want);
+        }
+      }
+    }
   });
 });
 

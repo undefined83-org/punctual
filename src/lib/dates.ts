@@ -49,6 +49,10 @@ export function hourTicks(from: Date, to: Date, zone: string, step: number): Dat
   let t = zoned(from, zone).round({ smallestUnit: 'hour', roundingMode: 'ceil' });
   const end = to.getTime();
   while (t.epochMilliseconds <= end) {
+    if (t.minute !== 0) {
+      t = t.round({ smallestUnit: 'hour', roundingMode: 'ceil' });
+      continue;
+    }
     if (t.hour % step === 0) ticks.push(new Date(t.epochMilliseconds));
     t = t.add({ hours: 1 });
   }

@@ -161,6 +161,7 @@ it('says which part of a request is wrong', async () => {
   const cron = (expr: string, tz = 'UTC') => ({ ...input, schedule: { kind: 'cron', expr, tz } });
   for (const [body, want] of [
     [{ ...input, name: '  ' }, 'invalid_body'],
+    [{ ...input, name: 'Backup\0x' }, 'invalid_body'],
     [{ ...input, grace_seconds: 5 }, 'invalid_body'],
     [cron('0 0 31 2 *'), 'invalid_schedule'],
     [cron('* * * * *'), 'schedule_too_often'],
@@ -169,6 +170,11 @@ it('says which part of a request is wrong', async () => {
     const res = await call('POST', '/jobs', body);
     expect([res.status, await code(res)]).toEqual([400, want]);
   }
+  const job = await add();
+  const badPatch = await call('PATCH', `/jobs/${job.id}`, { name: 'Bad\0name' });
+  expect([badPatch.status, await code(badPatch)]).toEqual([400, 'invalid_body']);
+  const badSearch = await call('GET', `/jobs/${job.id}/runs?q=%00`);
+  expect([badSearch.status, await code(badSearch)]).toEqual([400, 'invalid_body']);
   expect(await code(await call('GET', '/jobs?tz=Nowhere'))).toBe('invalid_time_zone');
   expect(await code(await call('GET', '/jobs/not-a-uuid'))).toBe('job_not_found');
 });

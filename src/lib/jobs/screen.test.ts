@@ -3,6 +3,7 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ApiHttpError, errorCode } from '#lib/api.ts';
+import { hourTicks } from '#lib/dates.ts';
 import { momentIn, span } from './format';
 import { emptyForm, fromForm, toForm, validTime, withValue } from './form';
 import { dayCells, marksOf, position, spanOf } from './marks';
@@ -197,5 +198,19 @@ describe('marks', () => {
     expect(cells).toHaveLength(90);
     expect(cells.at(-1)).toEqual({ date: '2026-12-24', day, worst: 'late' });
     expect(cells[0].worst).toBeNull();
+  });
+
+  it('keeps hourTicks on minute 0 across half-hour DST changes', () => {
+    const minuteIn = (d: Date, tz: string) =>
+      Number(new Intl.DateTimeFormat('en-US', { timeZone: tz, minute: '2-digit' }).format(d));
+    for (const [from, to] of [
+      ['2026-04-04T12:00:00Z', '2026-04-04T19:00:00Z'],
+      ['2026-10-03T12:00:00Z', '2026-10-03T19:00:00Z'],
+      ['2026-10-03T15:15:00Z', '2026-10-03T18:00:00Z']
+    ] as const) {
+      const ticks = hourTicks(new Date(from), new Date(to), 'Australia/Lord_Howe', 1);
+      expect(ticks.length).toBeGreaterThan(0);
+      for (const t of ticks) expect(minuteIn(t, 'Australia/Lord_Howe')).toBe(0);
+    }
   });
 });

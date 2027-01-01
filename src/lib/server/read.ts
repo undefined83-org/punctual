@@ -85,7 +85,8 @@ export async function readJobs(pool: pg.Pool, o: ReadOptions): Promise<Job[]> {
               count(*) FILTER (WHERE outcome = 'unknown') AS unknown
          FROM runs
         WHERE job_id = ANY ($1::uuid[])
-          AND at >= (($3::timestamptz AT TIME ZONE $2)::date - $4::int)::timestamp AT TIME ZONE $2
+          AND at >= $3::timestamptz - interval '92 days'
+          AND (at AT TIME ZONE $2)::date >= ($3::timestamptz AT TIME ZONE $2)::date - $4::int
         GROUP BY 1, 2 ORDER BY 2`,
       [ids, o.zone, o.now, DAYS - 1]
     )

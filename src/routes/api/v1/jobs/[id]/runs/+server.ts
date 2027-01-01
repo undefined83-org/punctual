@@ -16,7 +16,9 @@ export const GET: RequestHandler = (event) =>
       throw badRequest('invalid_body', 'before is not a run id');
     }
     const find = event.url.searchParams.get('q') ?? '';
-    if (find.length > 200) throw badRequest('invalid_body', 'q is longer than 200 characters');
+    if (find.length > 200 || find.includes('\0')) {
+      throw badRequest('invalid_body', 'q is invalid or longer than 200 characters');
+    }
     const page = await readRuns(rt().pool, jobId(event), {
       before: before === null ? null : Number(before),
       bad: event.url.searchParams.get('bad') === '1',

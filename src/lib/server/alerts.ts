@@ -5,6 +5,7 @@
 import type pg from 'pg';
 import { z } from 'zod';
 import { alertText } from './alert-text.ts';
+import { log } from './log.ts';
 
 const instant = z.iso.datetime();
 const aboutJob = { id: z.uuid(), jobId: z.uuid(), name: z.string(), zone: z.string().nullable() };
@@ -75,9 +76,47 @@ export async function deliver(
   message: AlertMessage,
   signal?: AbortSignal
 ): Promise<'sent' | 'already_sent'> {
-  const { rowCount } = await pool.query('SELECT 1 FROM alerts_sent WHERE id = $1', [message.id]);
-  if (rowCount) return 'already_sent';
-  await channel.send(message, signal);
-  await pool.query('INSERT INTO alerts_sent (id) VALUES ($1) ON CONFLICT DO NOTHING', [message.id]);
-  return 'sent';
+  const client = await pool.connect();
+  let locked = false;
+  let broken: Error | undefined;
+  try {
+    // Serialize concurrent deliveries of the same alert id across workers; session locks
+    // release automatically if the process dies, so an interrupted attempt is still retried.
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [message.id]);
+    locked = true;
+    const { rowCount } = await client.query('SELECT 1 FROM alerts_sent WHERE id = $1', [
+      message.id
+    ]);
+    if (rowCount) return 'already_sent';
+    await channel.send(message, signal);
+    try {
+      await client.query('INSERT INTO alerts_sent (id) VALUES ($1) ON CONFLICT DO NOTHING', [
+        message.id
+      ]);
+    } catch (err) {
+      broken = err instanceof Error ? err : new Error('alert_record_failed');
+      // The send already succeeded; retry recording once on a fresh connection, and do not
+      // throw so the queue does not re-send an alert that was already delivered.
+      try {
+        await pool.query('INSERT INTO alerts_sent (id) VALUES ($1) ON CONFLICT DO NOTHING', [
+          message.id
+        ]);
+      } catch (retryErr) {
+        log.error(
+          { err: retryErr, alert_id: message.id, channel: channel.name },
+          'alert_record_failed'
+        );
+      }
+    }
+    return 'sent';
+  } finally {
+    if (locked && !broken) {
+      try {
+        await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [message.id]);
+      } catch (unlockErr) {
+        broken = unlockErr instanceof Error ? unlockErr : new Error('alert_unlock_failed');
+      }
+    }
+    client.release(broken);
+  }
 }
