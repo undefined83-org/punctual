@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -24,5 +25,19 @@ describe('server.js timeouts', () => {
     const jobsIdx = source.indexOf('await stopJobs();');
     expect(reqIdx).toBeGreaterThan(-1);
     expect(jobsIdx).toBeGreaterThan(reqIdx);
+  });
+
+  it('rejects empty or non-decimal ports in PUNCTUAL_LISTEN_ADDR before booting', () => {
+    for (const addr of [':', '127.0.0.1:', ': ', ':0x50']) {
+      const res = spawnSync(process.execPath, ['server.js'], {
+        env: { PUNCTUAL_LISTEN_ADDR: addr },
+        encoding: 'utf8'
+      });
+      expect(res.status, addr).toBe(1);
+      expect(JSON.parse(res.stdout.trim()), addr).toMatchObject({
+        reason: 'bad_listen_addr',
+        msg: 'server_start_failed'
+      });
+    }
   });
 });

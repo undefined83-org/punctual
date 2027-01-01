@@ -30,3 +30,19 @@ it('redacts before it shortens, so a secret at the cut is not kept in part', () 
   expect(out?.text).not.toContain('aaaa');
   expect(out?.cut).toBe(false);
 });
+
+it('caps reads at 512 KiB even on large chunks and does not mark an exact 512 KiB body cut', async () => {
+  const exact = await readOutput(post('a'.repeat(524_288)));
+  expect(exact?.text).toHaveLength(524_288);
+  expect(exact?.cut).toBe(false);
+
+  const singleOversized = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new Uint8Array(700_000).fill(97));
+      c.close();
+    }
+  });
+  const capped = await readOutput(post(singleOversized));
+  expect(capped?.text).toHaveLength(524_288);
+  expect(capped?.cut).toBe(true);
+});

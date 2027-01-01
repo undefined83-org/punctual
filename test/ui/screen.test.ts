@@ -23,6 +23,27 @@ let server: TestServer;
 let browser: Browser;
 let session: string;
 
+/** What the page keeps in IndexedDB for the next visit, through idb-keyval's default store. */
+const storedCopy = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open('keyval-store');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const read = open.result
+            .transaction('keyval')
+            .objectStore('keyval')
+            .get('punctual-queries');
+          read.onerror = () => reject(read.error);
+          read.onsuccess = () => {
+            open.result.close();
+            resolve(String(read.result ?? ''));
+          };
+        };
+      })
+  );
+
 beforeAll(async () => {
   pg = await spin();
   server = await startServer(pg.url, {
@@ -233,7 +254,7 @@ describe('use', () => {
   it('keeps the jobs on the screen without a connection, and forgets them on sign-out', async () => {
     const { page, context } = await open();
     await row(page, 'Photo backup').waitFor();
-    await page.waitForTimeout(1500); // the stored copy is written at most once a second
+    await expect.poll(() => storedCopy(page), { timeout: 10_000 }).toContain('Photo backup');
     await context.route(`${CONFIG.publicUrl}/api/**`, (route) => route.abort());
     await page.reload();
     await page.locator('.stale').waitFor({ timeout: 30_000 });

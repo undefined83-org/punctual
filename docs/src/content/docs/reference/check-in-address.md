@@ -32,8 +32,8 @@ the part that arrived, or without output. Send the end yourself when an output c
 
 Before anything is stored, terminal colours are removed and secrets are replaced by `[redacted]`:
 private keys, well-known token formats (GitLab, GitHub, Slack, AWS, Google, OpenAI, Anthropic,
-Vault, JWT), `Bearer` and `Basic` values, passwords in addresses, values named like a password,
-token or key, and the job's own check-in key. This cannot recognise every secret. A password
+Vault, JWT), `Bearer` and `Basic` values, `Authorization: Token` and `ApiKey` headers, passwords in
+addresses, values named like a password, token or key, and the job's own check-in key. This cannot recognise every secret. A password
 printed on its own, or one that is a plain word, stays readable, so don't print secrets.
 
 ## Answers

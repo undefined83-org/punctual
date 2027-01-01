@@ -134,4 +134,76 @@ describe('secret-redaction unit tests', () => {
       `a ${REDACTED} b ${REDACTED} c`
     );
   });
+
+  it('redacts password-only URLs without corrupting host:port before @ across delimiters', () => {
+    const redis = ['redis://', 's3cr3tp4ss@redis.internal:6379'].join(':');
+    const basic = ['https://', 'my-api-token@api.example/v1'].join(':');
+    expect(redactSecrets(redis)).toEqual({
+      text: `redis://:${REDACTED}@redis.internal:6379`,
+      redactionsCount: 1
+    });
+    expect(redactSecrets(basic)).toEqual({
+      text: `https://:${REDACTED}@api.example/v1`,
+      redactionsCount: 1
+    });
+    expect(redactSecrets(`redis://:${REDACTED}@redis.internal:6379`).redactionsCount).toBe(0);
+
+    const jsonLine = '{"url":"https://app.example:8443","owner":"ops@example.com"}';
+    const queryUrl = ['http://host:8080?email=ops', 'example.com'].join('@');
+    expect(redactSecrets(jsonLine)).toEqual({ text: jsonLine, redactionsCount: 0 });
+    expect(redactSecrets(queryUrl)).toEqual({ text: queryUrl, redactionsCount: 0 });
+  });
+
+  it('does not cross newlines on empty secret assignments or leak the next line secret', () => {
+    const emptyThenQuoted = 'DB_PASSWORD=\nAPI_TOKEN="super_secret_999"';
+    expect(redactSecrets(emptyThenQuoted)).toEqual({
+      text: `DB_PASSWORD=\nAPI_TOKEN="${REDACTED}"`,
+      redactionsCount: 1
+    });
+    const emptyThenHost = 'DB_PASSWORD=\nHOST=db.example.com';
+    expect(redactSecrets(emptyThenHost)).toEqual({ text: emptyThenHost, redactionsCount: 0 });
+  });
+
+  it('redacts a value alone on the line after its key', () => {
+    for (const [input, expected] of [
+      ['password:\n  hunter2222\ndone', `password:\n  ${REDACTED}\ndone`],
+      ['"password":\n  "hunter2222"', `"password":\n  "${REDACTED}"`],
+      ['client_secret:\nYWJjZGVmZw==', `client_secret:\n${REDACTED}`]
+    ])
+      expect(redactSecrets(input)).toEqual({ text: expected, redactionsCount: 1 });
+    const prose = 'Enter password:\nERROR no such user';
+    expect(redactSecrets(prose)).toEqual({ text: prose, redactionsCount: 0 });
+  });
+
+  it('redacts unescaped URL passwords that hold ?, # or braces', () => {
+    for (const pass of ['pa?ss1234', 'pa#ss1234', '{pass}1234', '12ab?34'])
+      expect(redactSecrets(['postgres://app:', '@db/main'].join(pass))).toEqual({
+        text: `postgres://app:${REDACTED}@db/main`,
+        redactionsCount: 1
+      });
+  });
+
+  it('redacts unquoted Authorization credentials for Token, ApiKey, and colon-containing Bearer schemes', () => {
+    const cases: Array<[string, string]> = [
+      ['Authorization: Token 9f8a7b6c5d4e3f2a1b0c', `Authorization: Token ${REDACTED}`],
+      ['Authorization: ApiKey live_key_987654', `Authorization: ApiKey ${REDACTED}`],
+      ['Authorization: Bearer abcdefghij:secretpart', `Authorization: Bearer ${REDACTED}`],
+      ['Authorization: Bearer 123:supersecretpassword', `Authorization: Bearer ${REDACTED}`]
+    ];
+    for (const [input, expected] of cases) {
+      expect(redactSecrets(input), input).toEqual({ text: expected, redactionsCount: 1 });
+      expect(redactSecrets(expected), `idempotent: ${input}`).toEqual({
+        text: expected,
+        redactionsCount: 0
+      });
+    }
+    expect(redactSecrets('Authorization: failed')).toEqual({
+      text: 'Authorization: failed',
+      redactionsCount: 0
+    });
+    expect(redactSecrets('Authorization: Bearer $MY_TOKEN')).toEqual({
+      text: 'Authorization: Bearer $MY_TOKEN',
+      redactionsCount: 0
+    });
+  });
 });

@@ -49,7 +49,7 @@ const TOKEN_PATTERNS: ReadonlyArray<readonly [string | null, RegExp]> = [
   ['AIza', /\bAIza[0-9A-Za-z_-]{30,}\b/g] // Google API key
 ];
 
-const BEARER_RE = /\b(Bearer|Basic)(\s+)(?!\[redacted\])([A-Za-z0-9._~+/=-]{8,})/gi;
+const BEARER_RE = /\b(Bearer|Basic)(\s+)(?!\[redacted\])([A-Za-z0-9._~+/=:-]{8,})/gi;
 
 // ---- 3. Linear-time URL embedded credentials (scheme://user:pass@host) -------
 
@@ -65,10 +65,12 @@ const isSpace = (s: string, i: number) => {
   const c = s.charCodeAt(i);
   return c === 32 || (c >= 9 && c <= 13) || (c >= 160 && /\s/.test(s[i]));
 };
-const isUrlStop = (s: string, i: number) => {
+const isInlineSpace = (s: string, i: number) => {
   const c = s.charCodeAt(i);
-  return c === 47 || c === 64 || isSpace(s, i);
+  return c === 32 || c === 9;
 };
+const isUrlStop = (s: string, i: number) => '/@"<>\\`'.includes(s[i]) || isSpace(s, i);
+const isDigits = (s: string) => /^\d+$/.test(s);
 
 function redactUrlCredentials(text: string): RedactionResult {
   let idx = text.indexOf('://');
@@ -87,10 +89,14 @@ function redactUrlCredentials(text: string): RedactionResult {
       let p = idx + 3;
       const userStart = p;
       while (p < len && text.charCodeAt(p) !== 58 && !isUrlStop(text, p)) p++;
-      if (p > userStart && p < len && text.charCodeAt(p) === 58) {
+      if (p >= userStart && p < len && text.charCodeAt(p) === 58) {
         const passStart = p + 1;
         let q = passStart;
-        while (q < len && !isUrlStop(text, q)) q++;
+        while (q < len && !isUrlStop(text, q)) {
+          // `host:8080?email=a@b` is a port; any other `?` or `#` may be part of an unescaped password.
+          if ((text[q] === '?' || text[q] === '#') && isDigits(text.slice(passStart, q))) break;
+          q++;
+        }
         if (q > passStart && q < len && text.charCodeAt(q) === 64) {
           const pass = text.slice(passStart, q);
           if (pass !== REDACTED && !isPlaceholderValue(pass)) {
@@ -235,6 +241,20 @@ function findQuotedEnd(text: string, start: number, quoteChar: number): number {
   return -1;
 }
 
+/** `password:` may have its value alone on the next line; `NEXT_KEY=...` there is a pair of its own. */
+function nextLineValue(text: string, at: number): number {
+  if (at >= text.length || !isSpace(text, at)) return at;
+  let start = at;
+  while (start < text.length && isSpace(text, start)) start++;
+  let end = start;
+  while (end < text.length && !isSpace(text, end)) end++;
+  let rest = end;
+  while (rest < text.length && isInlineSpace(text, rest)) rest++;
+  const alone = rest >= text.length || text[rest] === '\n' || text[rest] === '\r';
+  const isPair = /^["']?[\w.-]+["']?[:=](?!=*$)/.test(text.slice(start, end));
+  return alone && !isPair ? start : at;
+}
+
 function redactSecretPairs(text: string): RedactionResult {
   const len = text.length;
   let out = '';
@@ -252,7 +272,7 @@ function redactSecretPairs(text: string): RedactionResult {
 
     // Neither ':' nor '=' is in \s, quotes, or [\w.-], so backward walks never overlap: strictly O(N).
     let keyEnd = sep;
-    while (keyEnd > lastCopied && isSpace(text, keyEnd - 1)) keyEnd--;
+    while (keyEnd > lastCopied && isInlineSpace(text, keyEnd - 1)) keyEnd--;
     if (
       keyEnd > lastCopied &&
       (text.charCodeAt(keyEnd - 1) === 34 || text.charCodeAt(keyEnd - 1) === 39)
@@ -267,7 +287,8 @@ function redactSecretPairs(text: string): RedactionResult {
     if (!SECRET_PAIR_KEY.test(key)) continue;
 
     let valStart = sep + 1;
-    while (valStart < len && isSpace(text, valStart)) valStart++;
+    while (valStart < len && isInlineSpace(text, valStart)) valStart++;
+    valStart = nextLineValue(text, valStart);
     const quoteChar =
       valStart < len && (text.charCodeAt(valStart) === 34 || text.charCodeAt(valStart) === 39)
         ? text.charCodeAt(valStart)
@@ -305,6 +326,42 @@ function redactSecretPairs(text: string): RedactionResult {
     }
 
     const val = text.slice(valStart, valEnd);
+    const valLower = val.toLowerCase();
+    // Unquoted Authorization headers carry "<scheme> <credential>" (Bearer, Basic, Token, ApiKey).
+    if (
+      !quoted &&
+      /authorization$/i.test(key) &&
+      (valLower === 'bearer' ||
+        valLower === 'basic' ||
+        valLower === 'token' ||
+        valLower === 'apikey')
+    ) {
+      let credStart = valEnd;
+      while (credStart < len && isInlineSpace(text, credStart)) credStart++;
+      if (credStart > valEnd && credStart < len) {
+        if (text.startsWith(REDACTED, credStart)) {
+          scanFrom = credStart + REDACTED.length;
+          continue;
+        }
+        if (!isValueStop(text, credStart)) {
+          let credEnd = credStart + 1;
+          while (credEnd < len && !isValueStop(text, credEnd)) credEnd++;
+          const cred = text.slice(credStart, credEnd);
+          if (cred.length >= 4 && !isNonSecretPairValue(cred)) {
+            out += text.slice(lastCopied, credStart) + REDACTED;
+            lastCopied = credEnd;
+            scanFrom = credEnd;
+            redactionsCount++;
+            continue;
+          }
+          scanFrom = credEnd;
+          continue;
+        }
+      }
+      scanFrom = nextScan;
+      continue;
+    }
+
     const skipPluralProse = quoted && val.includes(' ') && PLURAL_DESCRIPTIVE_KEY_RE.test(key);
     if (val.length < 4 || isNonSecretPairValue(val) || skipPluralProse) {
       scanFrom = nextScan;
@@ -315,15 +372,6 @@ function redactSecretPairs(text: string): RedactionResult {
     if (quoted && REDACTED_AUTH_SCHEME_RE.test(val)) {
       scanFrom = nextScan;
       continue;
-    }
-    const valLower = val.toLowerCase();
-    if (!quoted && (valLower === 'bearer' || valLower === 'basic')) {
-      let next = valEnd;
-      while (next < len && isSpace(text, next)) next++;
-      if (text.startsWith(REDACTED, next)) {
-        scanFrom = next + REDACTED.length;
-        continue;
-      }
     }
 
     // Avoid false positives on unquoted code expressions like `const token = req.headers.get(...)`

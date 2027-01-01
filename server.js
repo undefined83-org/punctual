@@ -14,7 +14,8 @@ function parseListenAddr(addr) {
   const i = addr.lastIndexOf(':');
   if (i < 0) throw new Error('PUNCTUAL_LISTEN_ADDR must be host:port or :port');
   const host = addr.slice(0, i).replace(/^\[(.*)\]$/, '$1');
-  const port = Number(addr.slice(i + 1));
+  const rawPort = addr.slice(i + 1);
+  const port = /^\d+$/.test(rawPort) ? Number(rawPort) : NaN;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('PUNCTUAL_LISTEN_ADDR has a bad port');
   }

@@ -31,6 +31,7 @@ export const log = pino(
         '*.key',
         '*.checkin_key',
         '*.password',
+        '*.secret',
         'req.headers.authorization',
         'req.headers.cookie'
       ],

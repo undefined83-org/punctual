@@ -65,7 +65,12 @@ export function planCheckin(
     };
   }
   // An interval always counts from the newest check-in; a cron slot ahead stays open.
-  const nextDueAt = open && job.schedule.kind === 'cron' ? open : next(t);
+  const candidate = next(t);
+  const nextDueAt = job.paused
+    ? null
+    : open && (job.schedule.kind === 'cron' || (candidate && open > candidate))
+      ? open
+      : candidate;
   if (last?.outcome === 'missed') {
     return {
       outcome: bad ? 'failed' : 'late',

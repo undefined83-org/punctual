@@ -26,32 +26,47 @@ export async function readOutput(request: Request, ms = READ_MS): Promise<Output
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  let broken = false;
-  const late = AbortSignal.timeout(ms);
-  const stop = new Promise<'late'>((resolve) =>
-    late.addEventListener('abort', () => resolve('late'), { once: true })
-  );
+  let cut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = new Promise<'late'>((resolve) => {
+    timer = setTimeout(() => resolve('late'), ms);
+    timer.unref();
+  });
   try {
-    while (total < READ_BYTES) {
+    for (;;) {
       const next = await Promise.race([reader.read(), stop]);
       if (next === 'late') {
-        broken = true;
+        cut = true;
         break;
       }
       if (next.done) break;
-      total += next.value.byteLength;
-      chunks.push(next.value);
+      const chunk = next.value;
+      if (chunk.byteLength === 0) continue;
+      if (total + chunk.byteLength > READ_BYTES) {
+        if (total < READ_BYTES) {
+          chunks.push(chunk.subarray(0, READ_BYTES - total));
+          total = READ_BYTES;
+        }
+        cut = true;
+        break;
+      }
+      total += chunk.byteLength;
+      chunks.push(chunk);
     }
   } catch {
-    broken = true; // the sender went away, or the body is over the limit
-  }
-  if (broken || total >= READ_BYTES) {
-    void reader.cancel().catch(() => {
-      // The rest of the body is dropped on purpose; the sender may already be gone.
-    });
+    cut = true; // the sender went away, or the body is over the limit
+  } finally {
+    clearTimeout(timer);
+    if (cut) {
+      void reader.cancel().catch(() => {
+        // The rest of the body is dropped on purpose; the sender may already be gone.
+      });
+    } else {
+      reader.releaseLock();
+    }
   }
   const text = Buffer.concat(chunks, total).toString('utf8');
-  return text ? { text, cut: broken || total >= READ_BYTES } : null;
+  return text ? { text, cut } : null;
 }
 
 /** Readable text without secrets. Redacted before it is shortened, so no secret is cut in half. */

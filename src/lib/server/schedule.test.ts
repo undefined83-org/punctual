@@ -59,6 +59,20 @@ describe('nextDue', () => {
       expect(new Set(days).size, `${expr} ${tz}: ${days.join(' ')}`).toBe(4);
     }
   });
+
+  it('stays on the schedule sequence when queried inside a DST repeated or skipped hour', () => {
+    // Fall-back: 01:55 EDT (05:55Z) already ran; querying at 01:01 EST (06:01Z) must not open 01:55 EST.
+    expect(next(cron('55 1 * * *', 'America/New_York'), '2026-11-01T06:01:00Z')).toBe(
+      '2026-11-02T06:55:00.000Z'
+    );
+    expect(next(cron('30 2 * * *', 'Europe/Berlin'), '2026-10-25T01:05:00Z')).toBe(
+      '2026-10-26T01:30:00.000Z'
+    );
+    // Spring-forward: 02:30 shifts to 03:30 EDT (07:30Z); querying at 03:05 EDT (07:05Z) must not skip it.
+    expect(next(cron('30 2 * * *', 'America/New_York'), '2026-03-08T07:05:00Z')).toBe(
+      '2026-03-08T07:30:00.000Z'
+    );
+  });
 });
 
 describe('upcoming', () => {

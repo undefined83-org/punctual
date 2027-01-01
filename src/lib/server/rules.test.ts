@@ -81,6 +81,11 @@ describe('planCheckin', () => {
     expect(plan(j, at('03:10:00')).nextDueAt).toEqual(at('04:10:00'));
   });
 
+  it('does not move an interval slot backwards on an out-of-order check-in', () => {
+    const j = job({ schedule: HOURLY, nextDueAt: at('04:00:05') });
+    expect(plan(j, at('03:00:00'))).toMatchObject({ dueAt: null, nextDueAt: at('04:00:05') });
+  });
+
   it('opens the first slot of a new job, and none for a paused one', () => {
     expect(plan(job({ nextDueAt: null }), at('10:00:00')).nextDueAt).toEqual(tomorrow);
     expect(plan(job({ nextDueAt: null, paused: true }), at('10:00:00')).nextDueAt).toBeNull();
@@ -92,6 +97,20 @@ describe('planCheckin', () => {
     expect(started(at('03:00:05'))).toEqual(at('03:00:05'));
     expect(started(new Date('2026-12-16T03:09:59Z'))).toBeNull();
     expect(started(at('03:10:01'))).toBeNull();
+  });
+
+  it('does not open a duplicate cron slot when a check-in lands in a DST fall-back repeated hour', () => {
+    const fallBack = job({
+      schedule: { kind: 'cron', expr: '55 1 * * *', tz: 'America/New_York' },
+      graceMs: 30 * 60_000,
+      nextDueAt: new Date('2026-11-01T05:55:00Z')
+    });
+    const res = plan(fallBack, new Date('2026-11-01T06:01:00Z'));
+    expect(res).toMatchObject({
+      outcome: 'ok',
+      dueAt: new Date('2026-11-01T05:55:00Z'),
+      nextDueAt: new Date('2026-11-02T06:55:00Z')
+    });
   });
 });
 

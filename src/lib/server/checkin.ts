@@ -64,9 +64,11 @@ export async function recordCheckin(
       at: t,
       exitCode: result.exitCode
     });
+    // A newer run may have called /start while a slow POST body for this check-in was read.
+    const nextStartedAt = job.started_at && job.started_at > t ? job.started_at : null;
     await c.query(
-      'UPDATE jobs SET next_due_at = $2, alerting = $3, started_at = NULL WHERE id = $1',
-      [job.id, plan.nextDueAt, alerting]
+      'UPDATE jobs SET next_due_at = $2, alerting = $3, started_at = $4 WHERE id = $1',
+      [job.id, plan.nextDueAt, alerting, nextStartedAt]
     );
     return true;
   });

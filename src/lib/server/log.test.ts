@@ -21,7 +21,11 @@ it("watchdog#16: the logger writes level, time, service, the error's code and re
   const lines = capture();
   const err = Object.assign(new Error('connect SECRET-CANARY'), { code: 'ECONNREFUSED' });
   log.error(
-    { err, token: 'SECRET-CANARY', request: { password: 'SECRET-CANARY' } },
+    {
+      err,
+      token: 'SECRET-CANARY',
+      request: { password: 'SECRET-CANARY', secret: 'SECRET-CANARY' }
+    },
     'probe_failed'
   );
   expect(JSON.parse(lines[0])).toMatchObject({
@@ -29,7 +33,7 @@ it("watchdog#16: the logger writes level, time, service, the error's code and re
     msg: 'probe_failed',
     service: 'punctual',
     token: '[redacted]',
-    request: { password: '[redacted]' },
+    request: { password: '[redacted]', secret: '[redacted]' },
     err: { category: 'system', code: 'ECONNREFUSED' }
   });
   expect(Date.parse(JSON.parse(lines[0]).time)).not.toBeNaN();

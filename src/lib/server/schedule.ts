@@ -26,19 +26,38 @@ export function scheduleProblem(s: Schedule): ErrorCode | null {
   }
 }
 
+const HOUR_MS = 3_600_000;
+const DST_LOOKBACK_MS = 3 * HOUR_MS;
+const offsetFormats = new LRUCache<string, Intl.DateTimeFormat>({ max: 100 });
+
+function offsetAt(tz: string, ms: number): string {
+  let fmt = offsetFormats.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en', { timeZone: tz, timeZoneName: 'longOffset' });
+    offsetFormats.set(tz, fmt);
+  }
+  return fmt.formatToParts(ms).find((p) => p.type === 'timeZoneName')?.value ?? '';
+}
+
 /** Every due moment after t, in order. Throws when a cron date never comes. */
 export function* duesAfter(s: Schedule, t: Date): Generator<Date, never> {
   if (s.kind === 'every') {
     for (let i = 1; ; i++) yield new Date(t.getTime() + i * s.seconds * 1000);
   }
-  const cron = CronExpressionParser.parse(s.expr, { tz: s.tz, currentDate: t });
-  for (;;) yield cron.next().toDate();
+  // When t is just after a DST change, start before the change so cron-parser does not
+  // emit a second firing in a repeated hour or skip a shifted firing in a skipped hour.
+  const back = t.getTime() - DST_LOOKBACK_MS;
+  const start = offsetAt(s.tz, back) === offsetAt(s.tz, t.getTime()) ? t : new Date(back);
+  const cron = CronExpressionParser.parse(s.expr, { tz: s.tz, currentDate: start });
+  for (;;) {
+    const due = cron.next().toDate();
+    if (due > t) yield due;
+  }
 }
 
 /** The first due moment after t. */
 export const nextDue = (s: Schedule, t: Date): Date => duesAfter(s, t).next().value;
 
-const HOUR_MS = 3_600_000;
 /** Cron times are slow to work out and the screen asks every 30 s; an hour's answer serves them all. */
 const cronTimes = new LRUCache<string, Date[]>({ max: 500 });
 
